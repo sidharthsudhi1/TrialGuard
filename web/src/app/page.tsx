@@ -146,10 +146,12 @@ export default function SearchPage() {
       // Rank order, not click order: the API assesses in the order sent, and a
       // progressive deep job only means "top N first" if the top N go first.
       const ids = trials.map((t) => t.nct_id).filter((n) => selected.has(n));
-      const { job_id } = await startAssess(note, ids, deep);
+      // Trimmed as the API trims it, so its evidence offsets index this copy.
+      const sent = note.trim();
+      const { job_id } = await startAssess(sent, ids, deep);
       sessionStorage.setItem(
         `tg-job-${job_id}`,
-        JSON.stringify({ note, nct_ids: ids })
+        JSON.stringify({ note: sent, nct_ids: ids })
       );
       router.push(`/assess/${job_id}`);
     } catch (e) {
@@ -191,14 +193,14 @@ export default function SearchPage() {
           </button>
         </div>
         {limits && (
-          <label className="muted" style={{ display: "block", marginTop: "0.5rem" }}>
+          <label className="check">
             <input
               type="checkbox"
               checked={deep}
               disabled={busy !== null}
               onChange={(e) => setDeep(e.target.checked)}
             />{" "}
-            Deep search — rank up to {limits.max_assess_trials_deep} candidates
+            Deep search: rank up to {limits.max_assess_trials_deep} candidates
             instead of 5 and assess them in rank order. The top{" "}
             {limits.deep_head} arrive in about the usual time; the rest keep
             streaming in behind them. Assessing 100 instead of 10 surfaced about

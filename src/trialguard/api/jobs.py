@@ -108,19 +108,26 @@ class InMemoryJobStore:
             if summary is not None:
                 job.events.append({"type": "summary", **summary})
             job.status = "done"
+            job.note = ""
 
     def fail(self, job_id: str, error: str) -> None:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
                 return
+            job.note = ""
             job.error = error
             job.events.append({"type": "error", "error": error})
             job.status = "error"
 
 
 class PostgresJobStore:
-    """Durable jobs. Survives the restart that took the dict with it."""
+    """Durable jobs. Survives the restart that took the dict with it.
+
+    The note is stored only for the worker, so every terminal status clears it.
+    Retention alone did not: expired rows go on the next create, and a demo with
+    no next visitor kept the last note indefinitely.
+    """
 
     def __init__(self, ttl_seconds: int = 3600, stale_seconds: int = 90):
         self.ttl_seconds = ttl_seconds
@@ -147,10 +154,7 @@ class PostgresJobStore:
             # in-process store applied -- a shared durable store is a stronger
             # reason to honour the free-text no-persist policy that
             # skip_cache_write encodes, not a weaker one.
-            cur.execute(
-                "DELETE FROM jobs WHERE created_at < NOW() - make_interval(secs => %s)",
-                (self.ttl_seconds,),
-            )
+            self._purge(cur)
             cur.execute(
                 """
                 INSERT INTO jobs (job_id, note, nct_ids, status, skip_cache_write,
@@ -160,6 +164,18 @@ class PostgresJobStore:
                 (job.job_id, note, list(nct_ids), skip_cache_write, INSTANCE_ID),
             )
         return job
+
+    def _purge(self, cur) -> None:
+        cur.execute(
+            "DELETE FROM jobs WHERE created_at < NOW() - make_interval(secs => %s)",
+            (self.ttl_seconds,),
+        )
+
+    def purge_expired(self) -> int:
+        """Apply retention without waiting for the next job. Returns rows deleted."""
+        with self._conn() as conn, conn.cursor() as cur:
+            self._purge(cur)
+            return cur.rowcount
 
     def _mark_stale_if_orphaned(self, cur, job_id: str) -> None:
         """Fail a job whose owning process is gone. Both conditions, conjoined.
@@ -184,7 +200,7 @@ class PostgresJobStore:
         cur.execute(
             """
             UPDATE jobs
-               SET status = 'error', error = %s
+               SET status = 'error', error = %s, note = ''
              WHERE job_id = %s
                AND status IN ('queued', 'running')
                AND instance_id <> %s
@@ -202,9 +218,11 @@ class PostgresJobStore:
                 """
                 SELECT note, nct_ids, status, error, skip_cache_write,
                        EXTRACT(EPOCH FROM created_at)
-                  FROM jobs WHERE job_id = %s
+                  FROM jobs
+                 WHERE job_id = %s
+                   AND created_at >= NOW() - make_interval(secs => %s)
                 """,
-                (job_id,),
+                (job_id, self.ttl_seconds),
             )
             row = cur.fetchone()
             if row is None:
@@ -293,7 +311,7 @@ class PostgresJobStore:
     def complete(self, job_id: str, summary: dict[str, Any] | None = None) -> None:
         event = {"type": "summary", **(summary or {})}
         self._locked_append(
-            job_id, event, "UPDATE jobs SET status = 'done' WHERE job_id = %s"
+            job_id, event, "UPDATE jobs SET status = 'done', note = '' WHERE job_id = %s"
         )
 
     def fail(self, job_id: str, error: str) -> None:
@@ -303,7 +321,7 @@ class PostgresJobStore:
                 return
             self._append_unlocked(cur, job_id, {"type": "error", "error": error})
             cur.execute(
-                "UPDATE jobs SET status = 'error', error = %s WHERE job_id = %s",
+                "UPDATE jobs SET status = 'error', error = %s, note = '' WHERE job_id = %s",
                 (error, job_id),
             )
 

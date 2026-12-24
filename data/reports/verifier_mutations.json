@@ -1,0 +1,136 @@
+{
+  "seed": 20261224,
+  "notes": 224,
+  "current": {
+    "mutation_catch_rate": 1.0,
+    "span_false_rejection_rate": 0.0,
+    "n_mutations": 6201,
+    "n_spans": 5639,
+    "mutations": {
+      "number cut at its tail": {
+        "n": 331,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "number cut at its head": {
+        "n": 366,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "decimal point dropped": {
+        "n": 386,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "digit changed": {
+        "n": 3480,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "unit swapped": {
+        "n": 947,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "left/right swapped": {
+        "n": 178,
+        "accepted": 0,
+        "genuine_elsewhere": 2
+      },
+      "negation dropped mid-quote": {
+        "n": 484,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "comparator or sign flipped": {
+        "n": 29,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      }
+    },
+    "variants": {
+      "verbatim": {
+        "n": 5639,
+        "rejected": 0
+      },
+      "case and spacing": {
+        "n": 5639,
+        "rejected": 0
+      },
+      "typographic hyphen": {
+        "n": 5639,
+        "rejected": 0
+      },
+      "trailing period": {
+        "n": 5639,
+        "rejected": 0
+      }
+    }
+  },
+  "previous": {
+    "mutation_catch_rate": 0.8253507498790518,
+    "span_false_rejection_rate": 0.0013300230537329314,
+    "n_mutations": 6201,
+    "n_spans": 5639,
+    "mutations": {
+      "number cut at its tail": {
+        "n": 331,
+        "accepted": 331,
+        "genuine_elsewhere": 0
+      },
+      "number cut at its head": {
+        "n": 366,
+        "accepted": 366,
+        "genuine_elsewhere": 0
+      },
+      "decimal point dropped": {
+        "n": 386,
+        "accepted": 386,
+        "genuine_elsewhere": 0
+      },
+      "digit changed": {
+        "n": 3480,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "unit swapped": {
+        "n": 947,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "left/right swapped": {
+        "n": 178,
+        "accepted": 0,
+        "genuine_elsewhere": 2
+      },
+      "negation dropped mid-quote": {
+        "n": 484,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      },
+      "comparator or sign flipped": {
+        "n": 29,
+        "accepted": 0,
+        "genuine_elsewhere": 0
+      }
+    },
+    "variants": {
+      "verbatim": {
+        "n": 5639,
+        "rejected": 0
+      },
+      "case and spacing": {
+        "n": 5639,
+        "rejected": 0
+      },
+      "typographic hyphen": {
+        "n": 5639,
+        "rejected": 30
+      },
+      "trailing period": {
+        "n": 5639,
+        "rejected": 0
+      }
+    }
+  }
+}

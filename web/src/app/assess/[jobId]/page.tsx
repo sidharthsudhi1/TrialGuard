@@ -2,29 +2,43 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CriterionRow } from "../../../components/CriterionRow";
+import { SourceText } from "../../../components/SourceText";
 import { SyntheticNotice } from "../../../components/SyntheticNotice";
-import { TrialVerdictBadge } from "../../../components/VerdictBadge";
+import { TrialTierBadge } from "../../../components/VerdictBadge";
 import { assessStreamUrl } from "../../../lib/api";
+import { resolveEvidence, spansFor } from "../../../lib/evidence";
+import { byTier, countCitations, countTiers, tierOf, toCsv, TIERS, type Tier } from "../../../lib/review";
 import type {
+  Assessment,
   CriterionEvent,
   HeadEvent,
   SummaryEvent,
   TrialEvent,
 } from "../../../lib/types";
 
-const TIER_ORDER = { eligible: 0, needs_review: 1, excluded: 2 } as const;
+const TIER_LABEL: Record<Tier, string> = {
+  eligible: "Eligible",
+  needs_review: "Needs review",
+  excluded: "Excluded",
+};
 
-// Tiered contract: eligible, then needs_review by fewest unstated facts, then
-// excluded; rank breaks ties. With 100 trials landing in completion order,
-// append order would bury an early eligible trial under later exclusions.
-function byTier(rank: Map<string, number>) {
-  return (a: TrialEvent, b: TrialEvent) =>
-    TIER_ORDER[a.trial_tier ?? "needs_review"] -
-      TIER_ORDER[b.trial_tier ?? "needs_review"] ||
-    (a.n_unknown ?? 0) - (b.n_unknown ?? 0) ||
-    (rank.get(a.nct_id) ?? 1e9) - (rank.get(b.nct_id) ?? 1e9);
+function readSession<T>(key: string): T | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(key) || "null") as T | null;
+  } catch {
+    return null;
+  }
+}
+
+function download(name: string, type: string, body: string) {
+  const url = URL.createObjectURL(new Blob([body], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export default function AssessPage() {
@@ -41,110 +55,127 @@ export default function AssessPage() {
   const [total, setTotal] = useState<number | null>(null);
   const [rank, setRank] = useState<Map<string, number>>(new Map());
   const [stopped, setStopped] = useState<string | null>(null);
+  const [note, setNote] = useState("");
+  const [tier, setTier] = useState<Tier | null>(null);
+  const [focus, setFocus] = useState<{ key: string; a: Assessment } | null>(null);
 
   useEffect(() => {
     if (!jobId) return;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(`tg-job-${jobId}`) || "null");
-      if (saved?.nct_ids) {
-        setTotal(saved.nct_ids.length);
-        setRank(new Map(saved.nct_ids.map((n: string, i: number) => [n, i])));
-      }
-    } catch {
-      /* no saved job: progress shows without a total */
+    const saved = readSession<{ note?: string; nct_ids?: string[] }>(`tg-job-${jobId}`);
+    if (saved?.nct_ids) {
+      setTotal(saved.nct_ids.length);
+      setRank(new Map(saved.nct_ids.map((n, i) => [n, i])));
     }
-    const url = assessStreamUrl(jobId);
-    const es = new EventSource(url);
+    setNote(saved?.note ?? "");
+
+    const es = new EventSource(assessStreamUrl(jobId));
     setStatus("Assessing trials…");
+    // Keyed, so a replayed stream replaces a trial rather than listing it twice.
+    const collected = new Map<string, TrialEvent>();
 
-    const collected: TrialEvent[] = [];
-
-    const onCriterion = (ev: MessageEvent) => {
+    const parse = <T,>(ev: MessageEvent): T | null => {
       try {
-        const data = JSON.parse(ev.data) as CriterionEvent;
-        setPending((prev) => ({
-          ...prev,
-          [data.nct_id]: [...(prev[data.nct_id] || []), data],
-        }));
+        return JSON.parse(ev.data) as T;
       } catch {
-        /* ignore malformed */
+        return null;
       }
     };
-    const onTrial = (ev: MessageEvent) => {
+    es.addEventListener("criterion", (ev) => {
+      const data = parse<CriterionEvent>(ev);
+      if (!data || collected.has(data.nct_id)) return;
+      setPending((prev) => ({
+        ...prev,
+        [data.nct_id]: [...(prev[data.nct_id] || []), data],
+      }));
+    });
+    es.addEventListener("trial", (ev) => {
+      const data = parse<TrialEvent>(ev);
+      if (!data) return;
+      collected.set(data.nct_id, data);
+      const all = [...collected.values()];
+      setEvents(all);
+      // The graded result supersedes everything streamed for this trial.
+      setPending((prev) => {
+        const next = { ...prev };
+        delete next[data.nct_id];
+        return next;
+      });
       try {
-        const data = JSON.parse(ev.data) as TrialEvent;
-        collected.push(data);
-        setEvents([...collected]);
-        // The graded result supersedes everything streamed for this trial.
-        setPending((prev) => {
-          const next = { ...prev };
-          delete next[data.nct_id];
-          return next;
-        });
-        sessionStorage.setItem(`tg-job-results-${jobId}`, JSON.stringify(collected));
+        sessionStorage.setItem(`tg-job-results-${jobId}`, JSON.stringify(all));
       } catch {
-        /* ignore malformed */
-      }
-    };
-    const onHead = (ev: MessageEvent) => {
-      try {
-        setHead(JSON.parse(ev.data) as HeadEvent);
-      } catch {
-        /* ignore malformed */
-      }
-    };
-    const onSummary = (ev: MessageEvent) => {
-      let partial = false;
-      try {
-        const data = JSON.parse(ev.data) as SummaryEvent;
-        if (data.status === "partial") {
-          partial = true;
-          setStopped(
-            `Stopped after ${data.n_assessed} of ${data.n_trials} trials: ` +
-              (data.stopped?.message || "the daily budget ran out") +
-              ". The results below are complete for the trials shown."
-          );
-        }
-      } catch {
-        /* older servers send no body */
-      }
-      setStatus(partial ? "Stopped early." : "Complete.");
-      setDone(true);
-      es.close();
-    };
-    const onJobError = (ev: MessageEvent) => {
-      try {
-        const data = JSON.parse(ev.data);
-        setError(
-          typeof data.error === "string" ? data.error : JSON.stringify(data)
-        );
-      } catch {
-        setError("Assessment failed.");
-      }
-      setDone(true);
-      es.close();
-    };
-
-    es.addEventListener("criterion", onCriterion);
-    es.addEventListener("trial", onTrial);
-    es.addEventListener("head", onHead);
-    es.addEventListener("summary", onSummary);
-    // Application terminal errors use event name "error" with a data payload.
-    es.addEventListener("error", (ev) => {
-      if (ev instanceof MessageEvent && typeof ev.data === "string" && ev.data) {
-        onJobError(ev);
+        /* storage full: the page still works, a reload will not restore it */
       }
     });
-
-    return () => {
+    es.addEventListener("head", (ev) => setHead(parse<HeadEvent>(ev)));
+    es.addEventListener("summary", (ev) => {
+      const data = parse<SummaryEvent>(ev);
+      const partial = data?.status === "partial";
+      if (partial) {
+        setStopped(
+          `Stopped after ${data.n_assessed} of ${data.n_trials} trials: ` +
+            (data.stopped?.message || "the daily budget ran out") +
+            ". The results below are complete for the trials shown."
+        );
+      }
+      setStatus(partial ? "Stopped early." : "Complete.");
+      setPending({});
+      setDone(true);
       es.close();
-    };
+    });
+    es.addEventListener("error", (ev) => {
+      // Two things arrive here: the job's own terminal error, which carries data,
+      // and the browser's connection error, which does not.
+      if (ev instanceof MessageEvent && ev.data) {
+        const data = parse<{ error?: unknown }>(ev);
+        setError(typeof data?.error === "string" ? data.error : "Assessment failed.");
+        setStatus("Stopped.");
+      } else if (es.readyState === EventSource.CLOSED) {
+        // The server refused the stream, so the browser will not retry. Finished
+        // jobs expire server-side after an hour; this tab may still have them.
+        const kept = readSession<TrialEvent[]>(`tg-job-results-${jobId}`);
+        if (!collected.size && kept?.length) {
+          setEvents(kept);
+          setStatus("Showing the results saved in this tab.");
+        } else {
+          setStatus("Disconnected.");
+          setError(
+            "This assessment is no longer available. Results are kept for an hour; run the search again to get new ones."
+          );
+        }
+      } else {
+        setStatus("Connection lost. Reconnecting…");
+        return;
+      }
+      setPending({});
+      setDone(true);
+      es.close();
+    });
+    es.onopen = () => setStatus("Assessing trials…");
+
+    return () => es.close();
   }, [jobId]);
+
+  const sorted = useMemo(() => [...events].sort(byTier(rank)), [events, rank]);
+  const shown = tier ? sorted.filter((e) => tierOf(e) === tier) : sorted;
+  const counts = countTiers(events);
+  const cites = countCitations(events);
+
+  const all = useMemo(() => events.flatMap((e) => e.assessments || []), [events]);
+  const focusSpan =
+    focus?.a.evidence?.source === "note"
+      ? resolveEvidence(note, focus.a.quote, focus.a.evidence)
+      : null;
+  // One quote on its own when asked for; otherwise everything the note supports.
+  const noteSpans = useMemo(
+    () => (focusSpan ? [focusSpan] : spansFor(note, "note", all)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a span is its two numbers
+    [note, all, focusSpan?.start, focusSpan?.end]
+  );
 
   return (
     <main>
       <SyntheticNotice />
-      <p className="status-line">
+      <p className="status-line" role="status">
         {status}
         {total != null && !done ? ` ${events.length} of ${total} assessed.` : ""}
       </p>
@@ -155,64 +186,155 @@ export default function AssessPage() {
         </p>
       )}
       {stopped && <p className="muted">{stopped}</p>}
-      {error && <p className="error">{error}</p>}
-      <div className="assessment-list">
-        {[...events].sort(byTier(rank)).map((ev) => (
-          <article key={ev.nct_id} className="assessment-block">
-            <div className="assessment-head">
-              <h2>
-                <Link href={`/trials/${ev.nct_id}?job=${jobId}`}>{ev.nct_id}</Link>
-              </h2>
-              <TrialVerdictBadge verdict={ev.trial_verdict} />
-              {ev.title && <span className="muted">{ev.title}</span>}
-            </div>
-            {ev.error && <p className="error">{ev.error}</p>}
-            {ev.criteria_truncated && (
-              <p className="muted">
-                {ev.truncated_block
-                  ? "Every criterion assessed here passed, but this trial has more than the cap allows. Eligible is withheld because it is a claim about all criteria, and some were never assessed."
-                  : "Criteria list truncated at cap — some criteria were not assessed."}
-              </p>
-            )}
-            <ul className="criterion-list">
-              {(ev.assessments || []).map((a, i) => (
-                <CriterionRow key={`${ev.nct_id}-${i}`} a={a} />
-              ))}
-            </ul>
-            <p style={{ marginTop: "0.75rem" }}>
-              <Link href={`/trials/${ev.nct_id}?job=${jobId}`}>
-                View quote in eligibility source →
-              </Link>
-            </p>
-          </article>
-        ))}
-      </div>
-      {Object.entries(pending).map(([nctId, criteria]) => (
-        <article key={`pending-${nctId}`} className="assessment-block">
-          <div className="assessment-head">
-            <h2>{nctId}</h2>
-            <span className="muted">assessing…</span>
-          </div>
-          <ul className="criterion-list">
-            {criteria.map((c, i) => (
-              <li key={`${nctId}-p-${i}`} className="criterion">
-                <div className="criterion-head">
-                  <span className="muted">{c.verdict}</span>
-                  <span className="criterion-text">{c.criterion}</span>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className="muted">
-            Provisional — shown as the analyst produces them. Quotes are not
-            verified until the trial completes.
-          </p>
-        </article>
-      ))}
-      {done && events.length === 0 && !error && (
-        <p className="muted">No trial events received.</p>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
       )}
-      <p style={{ marginTop: "1.25rem" }}>
+
+      {events.length > 0 && (
+        <section className="panel summary" aria-label="Results summary">
+          <div className="tiers" role="group" aria-label="Filter by result">
+            {TIERS.map((t) => (
+              <button
+                key={t}
+                type="button"
+                className={`tier tier-${t}`}
+                aria-pressed={tier === t}
+                disabled={!counts[t]}
+                onClick={() => setTier(tier === t ? null : t)}
+              >
+                <strong>{counts[t]}</strong> {TIER_LABEL[t]}
+              </button>
+            ))}
+          </div>
+          <p className="muted">
+            {cites.criteria} criteria checked. {cites.cited} rest on a verified quote,{" "}
+            {cites.absence} on a check that the note does not mention something, and{" "}
+            {cites.rejected} {cites.rejected === 1 ? "was" : "were"} withdrawn because the
+            quote was not in either source.
+          </p>
+          <div className="actions no-print">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => download(`trialguard-${jobId}.csv`, "text/csv", toCsv(sorted))}
+            >
+              Download CSV
+            </button>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() =>
+                download(
+                  `trialguard-${jobId}.json`,
+                  "application/json",
+                  JSON.stringify({ job_id: jobId, note, trials: sorted }, null, 2)
+                )
+              }
+            >
+              Download JSON
+            </button>
+            <button type="button" className="btn-ghost" onClick={() => window.print()}>
+              Print
+            </button>
+          </div>
+        </section>
+      )}
+
+      <div className={note ? "review" : undefined}>
+        {note && (
+          <aside className="note-panel" aria-label="Patient note">
+            <div className="note-head">
+              <h2>Patient note</h2>
+              {focusSpan && (
+                <button type="button" className="btn-link" onClick={() => setFocus(null)}>
+                  Show all quotes
+                </button>
+              )}
+            </div>
+            <SourceText source={note} spans={noteSpans} active={focusSpan ? 0 : null} />
+            <p className="muted">
+              {focusSpan
+                ? "Highlighted: the quote you selected, in context."
+                : "Highlighted: every quote a verdict rests on."}
+            </p>
+          </aside>
+        )}
+        <div className="assessment-list">
+          {shown.map((ev) => {
+            const href = `/trials/${ev.nct_id}?job=${jobId}`;
+            return (
+              <article key={ev.nct_id} className="assessment-block">
+                <div className="assessment-head">
+                  <h2>
+                    <Link href={href}>{ev.nct_id}</Link>
+                  </h2>
+                  <TrialTierBadge ev={ev} />
+                  {ev.title && <span className="muted">{ev.title}</span>}
+                </div>
+                {ev.error && <p className="error">{ev.error}</p>}
+                {ev.criteria_truncated && (
+                  <p className="muted">
+                    {ev.truncated_block
+                      ? "Every criterion assessed here passed, but this trial has more than the cap allows. Eligible is withheld because it is a claim about all criteria, and some were never assessed."
+                      : "This trial lists more criteria than the cap allows, so some were not assessed."}
+                  </p>
+                )}
+                <ul className="criterion-list">
+                  {(ev.assessments || []).map((a, i) => {
+                    const key = `${ev.nct_id}-${i}`;
+                    const inNote =
+                      a.evidence?.source === "note" &&
+                      resolveEvidence(note, a.quote, a.evidence) !== null;
+                    return (
+                      <CriterionRow
+                        key={key}
+                        a={a}
+                        trialHref={href}
+                        shown={focus?.key === key}
+                        onShowInNote={
+                          inNote
+                            ? () => setFocus(focus?.key === key ? null : { key, a })
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+                </ul>
+                <p className="no-print" style={{ marginTop: "0.75rem" }}>
+                  <Link href={href}>Read the full eligibility text</Link>
+                </p>
+              </article>
+            );
+          })}
+          {Object.entries(pending).map(([nctId, criteria]) => (
+            <article key={`pending-${nctId}`} className="assessment-block">
+              <div className="assessment-head">
+                <h2>{nctId}</h2>
+                <span className="muted">assessing…</span>
+              </div>
+              <ul className="criterion-list">
+                {criteria.map((c, i) => (
+                  <li key={`${nctId}-p-${i}`} className="criterion">
+                    <div className="criterion-head">
+                      <span className="muted">{c.verdict.replaceAll("_", " ")}</span>
+                      <span className="criterion-text">{c.criterion}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <p className="muted">
+                Provisional. Quotes are not verified until the trial completes.
+              </p>
+            </article>
+          ))}
+        </div>
+      </div>
+      {done && events.length === 0 && !error && (
+        <p className="muted">No trials were assessed.</p>
+      )}
+      <p className="no-print" style={{ marginTop: "1.25rem" }}>
         <Link href="/">← Back to search</Link>
       </p>
     </main>

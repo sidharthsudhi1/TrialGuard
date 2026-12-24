@@ -213,7 +213,22 @@ button:disabled {
   animation: rise 0.45s ease both;
 }
 
+.trial-row,
+.check {
+  font-size: inherit;
+  font-weight: 400;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.check {
+  margin-top: 0.85rem;
+  font-size: 0.92rem;
+}
+
 .trial-row {
+  color: var(--ink);
+  margin: 0;
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: 0.75rem;
@@ -302,11 +317,14 @@ button:disabled {
 .badge-cannot_determine {
   color: var(--cannot);
 }
-.badge-met {
+.badge-supports {
   color: var(--eligible);
 }
-.badge-not_met {
+.badge-blocks {
   color: var(--excluded);
+}
+.badge-open {
+  color: var(--cannot);
 }
 .badge-unverifiable {
   color: var(--unv);
@@ -401,12 +419,11 @@ button:disabled {
   color: var(--accent-2);
 }
 
-.eligibility-raw {
+.source-text {
   white-space: pre-wrap;
-  word-break: break-word;
-  font-family: var(--font-mono);
-  font-size: 0.82rem;
-  line-height: 1.55;
+  overflow-wrap: anywhere;
+  font-size: 0.92rem;
+  line-height: 1.6;
   margin: 0.75rem 0 0;
   padding: 0.9rem;
   background: #fff;
@@ -419,6 +436,130 @@ button:disabled {
   color: inherit;
   padding: 0.05em 0;
   animation: mark-in 0.55s ease both;
+}
+
+.quote-mark-active {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 1px;
+}
+
+.quote-where {
+  margin: 0.3rem 0 0;
+  font-size: 0.85rem;
+}
+
+.btn-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.btn-link[aria-pressed="true"] {
+  color: var(--accent-2);
+  font-weight: 600;
+}
+
+.blocks {
+  color: var(--excluded);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+:where(a, button, input):focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+
+.summary {
+  margin-bottom: 1rem;
+}
+
+.summary .muted {
+  margin: 0.75rem 0 0;
+}
+
+.tiers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.tier {
+  background: #fff;
+  border-color: var(--line);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.tier strong {
+  font-size: 1.15rem;
+  margin-right: 0.2rem;
+}
+
+.tier[aria-pressed="true"] {
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.tier-eligible strong {
+  color: var(--eligible);
+}
+.tier-needs_review strong {
+  color: var(--cannot);
+}
+.tier-excluded strong {
+  color: var(--excluded);
+}
+
+/* The note stays in view while its verdicts scroll, which is the point of it. */
+.note-panel {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: var(--radius);
+  padding: 1rem;
+  margin-bottom: 1rem;
+}
+
+.note-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.note-panel h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.note-panel .muted {
+  margin: 0.6rem 0 0;
+  font-size: 0.85rem;
+}
+
+@media (min-width: 900px) {
+  .shell:has(.review) {
+    max-width: 1180px;
+  }
+  .review {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 21rem;
+    gap: 1.25rem;
+    align-items: start;
+  }
+  .review .note-panel {
+    order: 2;
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+  }
 }
 
 .status-line {
@@ -460,5 +601,35 @@ button:disabled {
   }
   .budget-label {
     text-align: left;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+@media print {
+  .no-print,
+  .site-header .header-meta,
+  .btn-link {
+    display: none !important;
+  }
+  body {
+    background: none;
+  }
+  .review {
+    display: block;
+  }
+  .note-panel {
+    position: static;
+    max-height: none;
+  }
+  .criterion {
+    break-inside: avoid;
   }
 }

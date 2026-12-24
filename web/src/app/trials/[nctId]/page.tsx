@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { EligibilityHighlight } from "../../../components/EligibilityHighlight";
+import { SourceText } from "../../../components/SourceText";
 import { SyntheticNotice } from "../../../components/SyntheticNotice";
 import { fetchTrial } from "../../../lib/api";
+import { spansFor } from "../../../lib/evidence";
 import type { Assessment, TrialDetail } from "../../../lib/types";
 import { freshness } from "@/lib/freshness";
 
@@ -33,20 +34,7 @@ function TrialDetailInner() {
     };
   }, [nctId]);
 
-  useEffect(() => {
-    if (!jobId) return;
-    try {
-      const raw = sessionStorage.getItem(`tg-assess-${jobId}`);
-      if (raw) {
-        const all = JSON.parse(raw) as Record<string, Assessment[]>;
-        if (all[nctId]) setQuotes(all[nctId]);
-      }
-    } catch {
-      /* ignore */
-    }
-  }, [jobId, nctId]);
-
-  // Also accept quotes passed via session from the assess page live store.
+  // Quotes come from the assess page, which keeps its results in this tab.
   useEffect(() => {
     if (!jobId) return;
     try {
@@ -62,6 +50,10 @@ function TrialDetailInner() {
       /* ignore */
     }
   }, [jobId, nctId]);
+
+  const source = trial?.eligibility_raw || "";
+  const spans = spansFor(source, "trial", quotes);
+  const fromNote = quotes.filter((q) => q.evidence?.source === "note").length;
 
   return (
     <main>
@@ -105,11 +97,29 @@ function TrialDetailInner() {
           >
             Eligibility source
           </h2>
-          <p className="muted">
-            Assessed quotes are highlighted only when they appear verbatim in this
-            text. Ungrounded quotes are not fuzzy-matched.
+          {jobId && (
+            <p className="muted">
+              {spans.length
+                ? `${spans.length} verified quote${spans.length === 1 ? "" : "s"} highlighted.`
+                : "No verdict quotes this text directly."}
+              {fromNote > 0 &&
+                ` ${fromNote} verdict${fromNote === 1 ? " rests" : "s rest"} on the patient note instead; the assessment page shows those.`}
+            </p>
+          )}
+          {source ? (
+            <SourceText source={source} spans={spans} />
+          ) : (
+            <p className="muted">No eligibility text on file.</p>
+          )}
+          <p style={{ marginTop: "0.75rem" }}>
+            <a
+              href={`https://clinicaltrials.gov/study/${encodeURIComponent(trial.nct_id)}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Open on ClinicalTrials.gov
+            </a>
           </p>
-          <EligibilityHighlight source={trial.eligibility_raw || ""} quotes={quotes} />
         </section>
       )}
       <p style={{ marginTop: "1.25rem" }}>

@@ -25,12 +25,22 @@ export interface SearchResponse {
   notice: string;
 }
 
+/** Where a verified quote sits, in Unicode code points of the named source. */
+export interface Evidence {
+  source: "note" | "trial";
+  start: number;
+  end: number;
+}
+
 export interface Assessment {
   criterion: string;
   verdict: CriterionVerdict;
-  kind?: "inclusion" | "exclusion";
+  kind?: "inclusion" | "exclusion" | "unknown";
   quote?: string;
   grounded?: boolean;
+  grounded_by?: "quote" | "absence";
+  grounded_in?: "note" | "trial" | "absence";
+  evidence?: Evidence;
   grounding_failure?: boolean;
   /** Exclusion not_met whose quote does not establish absence. See grounding.py. */
   weak_absence?: boolean;

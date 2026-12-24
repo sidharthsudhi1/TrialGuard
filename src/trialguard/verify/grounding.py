@@ -12,7 +12,10 @@ here, mechanically, first.
 
 from __future__ import annotations
 
+import os
 import re
+import unicodedata
+from typing import NamedTuple
 
 _WS = re.compile(r"\s+")
 _PUNCT = re.compile(r"[^a-z0-9 ]")
@@ -69,8 +72,6 @@ def symbols_strict() -> bool:
     closes the failure without a measured cost. TG_GROUND_SYMBOLS=0 restores
     plain normalization.
     """
-    import os
-
     return os.environ.get("TG_GROUND_SYMBOLS", "1") != "0"
 
 
@@ -81,9 +82,91 @@ def normalize_strict(text: str) -> str:
     return normalize(text)
 
 
+def tokens_whole() -> bool:
+    """AD-45: a number is one token, and glyphs that carry meaning survive.
+
+    normalize_strict() turns "1.8" into "1 8" and deletes "µ", so "creatinine 1"
+    grounded in "creatinine 1.8" and "5 g" in "5 µg". On the 224 cohort notes,
+    127 of 132 decimal or thousands-separated values still grounded after being
+    cut mid-number. TG_GROUND_TOKENS=0 restores the previous match.
+    """
+    return os.environ.get("TG_GROUND_TOKENS", "1") != "0"
+
+
+class Token(NamedTuple):
+    text: str
+    start: int
+    end: int
+
+
+def _fold_table() -> dict[int, str]:
+    """One character in, one character out, so offsets into the raw text hold."""
+    table = {ord(c): "u" for c in "µμΜ"}  # micro sign, and what it uppercases to
+    # Hyphens and minus signs that models and sources swap freely.
+    table.update({ord(c): "-" for c in "‐‑‒–−﹣－˗"})
+    for code in (*range(0x00C0, 0x0250), *range(0xFF01, 0xFF5F)):
+        base = unicodedata.normalize("NFKD", chr(code))[0]
+        if code not in table and base.isascii():
+            table[code] = base
+    return table
+
+
+_FOLD = _fold_table()
+_SUPER = {c: str(i) for i, c in enumerate("⁰¹²³⁴⁵⁶⁷⁸⁹")}
+_GREEK = {
+    "α": "alpha", "β": "beta", "γ": "gamma", "δ": "delta", "κ": "kappa",
+    "Α": "alpha", "Β": "beta", "Γ": "gamma", "Δ": "delta", "Κ": "kappa",
+}  # fmt: skip
+_SYMBOL = {"≥": "ge", ">=": "ge", "≤": "le", "<=": "le", ">": "gt", "<": "lt",
+           "+": "pos", "%": "pct", "-": "neg"}  # fmt: skip
+# Alternation order is precedence. A word keeps an interior decimal point and
+# thousands comma, but only between digits: "grade 2.Patients" is two tokens. A
+# comma is a separator only before exactly three digits, so "ECOG 0,1" is a list.
+_TOKEN = re.compile(
+    r"(?P<word>[A-Za-z0-9]+(?:(?<=[0-9])(?:\.(?=[0-9])|,(?=[0-9]{3}(?![0-9])))[A-Za-z0-9]+)*)"
+    r"|(?P<sup>[⁰¹²³⁴⁵⁶⁷⁸⁹]+)"
+    r"|(?P<greek>[αβγδκΑΒΓΔΚ])"
+    r"|(?P<sym>>=|<=|[≥≤><+%]|(?<=[A-Za-z0-9])-(?![A-Za-z0-9]))"
+)
+
+
+def tokenize(text: str) -> list[Token]:
+    """Comparable tokens, each with its character span in the original text."""
+    out = []
+    for m in _TOKEN.finditer(text.translate(_FOLD)):
+        raw = m.group()
+        if m.lastgroup == "word":
+            word = raw.lower().replace(",", "")
+        elif m.lastgroup == "sup":
+            word = "".join(_SUPER[c] for c in raw)
+        elif m.lastgroup == "greek":
+            word = _GREEK[raw]
+        else:
+            word = _SYMBOL[raw]
+        out.append(Token(word, m.start(), m.end()))
+    return out
+
+
+def locate(quote: str, source_text: str, min_tokens: int = 2) -> tuple[int, int] | None:
+    """Character span of the quote's first occurrence in the source, or None.
+
+    The same match is_grounded makes, so whatever is verified can be shown.
+    """
+    q = [t.text for t in tokenize(quote)]
+    if not q or len(q) < min_tokens:
+        return None
+    src = tokenize(source_text)
+    words = [t.text for t in src]
+    n = len(q)
+    for i in range(len(words) - n + 1):
+        if words[i] == q[0] and words[i : i + n] == q:
+            return src[i].start, src[i + n - 1].end
+    return None
+
+
 def is_grounded(quote: str, source_text: str, min_tokens: int = 2) -> bool:
-    """True iff the normalized quote is a verbatim substring of the source AND
-    carries at least min_tokens words.
+    """True iff the normalized quote is a verbatim span of the source AND carries
+    at least min_tokens words.
 
     A token guard (not a char-length guard): it rejects vague single-word quotes
     ("ECOG", "cancer") that match spuriously, while accepting specific short
@@ -92,9 +175,11 @@ def is_grounded(quote: str, source_text: str, min_tokens: int = 2) -> bool:
     matching — which inflated the apparent hallucination rate on corpora with
     terse patient text (TREC).
 
-    The match is also token-bounded (TG_GROUND_SYMBOLS): a plain substring
-    grounds "stage I" in "stage IV" and "5 mg" in "25 mg".
+    The match is on whole tokens: a plain substring grounds "stage I" in "stage
+    IV", and splitting numbers at the point grounds "5 mg" in "2.5 mg".
     """
+    if symbols_strict() and tokens_whole():
+        return locate(quote, source_text, min_tokens) is not None
     if symbols_strict():
         q = normalize_strict(quote)
         if len(q.split()) < min_tokens:
@@ -147,8 +232,6 @@ def absence_acronyms() -> bool:
     changed one verdict, a real catch (an HCV patient on interferon cleared of a
     hepatitis C drug exclusion). TG_ABSENCE_ACRONYMS=0 restores the old check.
     """
-    import os
-
     return os.environ.get("TG_ABSENCE_ACRONYMS", "1") != "0"
 
 
@@ -236,8 +319,6 @@ def trial_only() -> bool:
     every one of them. What that costs is measured before it is adopted, and the
     flag is what makes the two arms comparable.
     """
-    import os
-
     return os.environ.get("TG_GROUND_TRIAL_ONLY") == "1"
 
 
@@ -273,7 +354,16 @@ def ground_assessments(
     for a in assessments:
         quote = a.get("quote", "") or ""
         verdict = a.get("verdict", "cannot_determine")
-        grounded = is_grounded(quote, source_text, min_tokens=min_tokens)
+        # Each source on its own when both are known: over the concatenation a
+        # quote could start in the note's last sentence and end in the trial's
+        # first, and be verbatim in neither.
+        if tokens_whole() and patient_text is not None and trial_text is not None:
+            grounded = any(
+                is_grounded(quote, src, min_tokens=min_tokens)
+                for src in (patient_text, trial_text)
+            )
+        else:
+            grounded = is_grounded(quote, source_text, min_tokens=min_tokens)
         grounded_by = "quote" if grounded else None
         # Which source the span came from. "note" means the only place this quote
         # exists is text the user supplied, so the verdict rests on the claim it
@@ -332,6 +422,15 @@ def ground_assessments(
             result["grounded_by"] = grounded_by
         if grounded_in:
             result["grounded_in"] = grounded_in
+        if grounded_by == "quote":
+            # Where to show the quote. The note first when both contain it: the
+            # trial's copy states the requirement, the note's is the evidence.
+            # grounded_in keeps its own order, which note_only_grounded relies on.
+            for name, text in (("note", patient_text), ("trial", trial_text)):
+                span = locate(quote, text, min_tokens) if text else None
+                if span:
+                    result["evidence"] = {"source": name, "start": span[0], "end": span[1]}
+                    break
         if strict and grounded_in == "note" and verdict in ("met", "not_met"):
             grounded = False
             result["grounded"] = False

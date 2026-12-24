@@ -287,3 +287,56 @@ def test_a_disowned_beat_does_not_revive_the_heartbeat(pg):
     with get_conn() as conn, conn.cursor() as cur:
         cur.execute("SELECT heartbeat_at FROM jobs WHERE job_id = %s", (job.job_id,))
         assert cur.fetchone()[0] == before
+
+
+def test_in_memory_note_is_cleared_when_the_job_ends():
+    store = InMemoryJobStore()
+    done, failed = store.create("note", ["NCT1"]), store.create("note", ["NCT1"])
+    store.complete(done.job_id, {})
+    store.fail(failed.job_id, "x")
+    assert store.get(done.job_id).note == store.get(failed.job_id).note == ""
+
+
+def _stored_note(job_id):
+    from trialguard.db.schema import get_conn
+
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute("SELECT note FROM jobs WHERE job_id = %s", (job_id,))
+        row = cur.fetchone()
+        return row and row[0]
+
+
+@needs_db
+def test_note_is_cleared_on_every_terminal_status(pg, monkeypatch):
+    from trialguard.db.schema import get_conn
+
+    store = PostgresJobStore(stale_seconds=30)
+    done, failed, orphan = (store.create("secret", ["NCT1"]) for _ in range(3))
+    assert _stored_note(done.job_id) == "secret"
+    store.complete(done.job_id, {})
+    store.fail(failed.job_id, "x")
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE jobs SET heartbeat_at = NOW() - interval '5 minutes' WHERE job_id = %s",
+            (orphan.job_id,),
+        )
+    monkeypatch.setattr("trialguard.api.jobs.INSTANCE_ID", "a-different-process")
+    assert store.get(orphan.job_id).status == "error"
+    assert [_stored_note(j.job_id) for j in (done, failed, orphan)] == ["", "", ""]
+
+
+@needs_db
+def test_retention_does_not_wait_for_another_job(pg):
+    from trialguard.db.schema import get_conn
+
+    store = PostgresJobStore(ttl_seconds=3600)
+    old, fresh = store.create("note", ["NCT1"]), store.create("note", ["NCT1"])
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE jobs SET created_at = NOW() - interval '2 hours' WHERE job_id = %s",
+            (old.job_id,),
+        )
+    assert store.get(old.job_id) is None
+    assert store.purge_expired() == 1
+    assert _stored_note(old.job_id) is None
+    assert store.get(fresh.job_id) is not None

@@ -26,6 +26,16 @@ from trialguard.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _client_error(where: str, exc: BaseException) -> str:
+    """What a client may see of an unexpected failure: its type, not its message.
+
+    psycopg2 and httpx messages carry hostnames and provider response bodies, and
+    these strings are stored with the job and streamed to the browser.
+    """
+    logger.error("%s failed: %s", where, type(exc).__name__, exc_info=exc)
+    return f"Assessment failed ({type(exc).__name__}). No verdict is claimed."
+
+
 def _ensure_terminal(store: Any, job_id: str) -> None:
     """No job outlives its task in a non-terminal state.
 
@@ -219,7 +229,7 @@ async def _run_assess_job(app: Any, job_id: str) -> None:
             return {
                 "type": "trial",
                 "nct_id": nct_id,
-                "error": str(e),
+                "error": _client_error(f"trial {nct_id}", e),
                 "trial_verdict": "cannot_determine",
                 "assessments": [],
             }
@@ -311,7 +321,7 @@ async def _run_assess_job(app: Any, job_id: str) -> None:
             detail = await asyncio.to_thread(_budget_exhausted_detail, e)
             await asyncio.to_thread(store.fail, job_id, json.dumps(detail))
         else:
-            await asyncio.to_thread(store.fail, job_id, str(e))
+            await asyncio.to_thread(store.fail, job_id, _client_error("assess job", e))
     finally:
         beat.cancel()
         await asyncio.to_thread(_ensure_terminal, store, job_id)

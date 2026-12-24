@@ -129,6 +129,11 @@ def evaluate(baselines_path: Path = BASELINES, fixture_path: Path = FIXTURE) -> 
         else None
     )
     stress = stress_test(cases)
+    # AD-45: the sentinel test above cannot fail on a number cut at its decimal
+    # point; this one can.
+    from trialguard.eval.verifier_mutations import run as mutation_run
+
+    stress |= mutation_run()
     registry = registry_check()
 
     results = []
@@ -185,6 +190,10 @@ def main() -> None:
         f"({outcome['stress']['n_corrupted']} corruptions), "
         f"false_rejection={outcome['stress']['verifier_false_rejection_rate']:.4f} "
         f"({outcome['stress']['n_genuine']} genuine)"
+    )
+    print(
+        f"Mutations: {outcome['stress']['n_mutations']} meaning-changing edits over "
+        f"{outcome['stress']['n_spans']} genuine note spans"
     )
     print(f"{'':2} {'metric':40} {'value':>9}  {'op':2} {'threshold':>9}")
     for r in outcome["results"]:

@@ -5,6 +5,7 @@ from trialguard.verify.grounding import (
     ground_assessments,
     is_absence_grounded,
     is_grounded,
+    locate,
     normalize,
 )
 
@@ -459,3 +460,85 @@ def test_both_flags_are_on_by_default(monkeypatch):
     monkeypatch.delenv("TG_ABSENCE_ACRONYMS", raising=False)
     assert not is_grounded("stage I", "stage IV")
     assert not is_absence_grounded("HIV infection", "HIV-positive")
+
+
+# --- AD-45: whole-token matching -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("quote", "source"),
+    [
+        ("creatinine 1", "Creatinine 1.8 mg/dL"),
+        ("5 mg daily", "takes 2.5 mg daily"),
+        ("platelets 150", "platelets 150,000"),
+        ("000 cells", "platelets 90,000 cells"),
+        ("5 g daily", "takes 5 µg daily"),
+        ("1 5 mg", "a 1.5 mg dose"),
+        ("7.5", "HbA1c 7.5"),  # one token now, so the vague-quote guard applies
+    ],
+)
+def test_a_quote_cut_inside_a_number_or_unit_is_not_verbatim(quote, source, monkeypatch):
+    assert not is_grounded(quote, source)
+    monkeypatch.setenv("TG_GROUND_TOKENS", "0")
+    assert is_grounded(quote, source)
+
+
+@pytest.mark.parametrize(
+    ("quote", "source"),
+    [
+        ("creatinine 1.8", "Creatinine 1.8 mg/dL."),
+        ("platelets 150000", "platelets 150,000/µL"),
+        ("5 ug daily", "takes 5 µg daily"),
+        ("14,120/ΜL", "WBC count 14,120/µL."),  # what str.upper() makes of µ
+        ("150 x 10^9/L", "platelets 150 x 10⁹/L"),
+        ("beta-blocker use", "β-blocker use"),
+        ("Sjogren syndrome", "Sjögren syndrome"),
+        ("HER2- disease", "HER2− disease"),
+        ("non-small cell", "non\u2011small cell"),
+        ("ECOG 0", "ECOG 0,1"),
+        ("grade 2", "toxicity grade 2.Patients must"),
+    ],
+)
+def test_spelling_variants_of_the_same_span_ground(quote, source):
+    assert is_grounded(quote, source)
+
+
+def test_locate_returns_offsets_into_the_original_text():
+    source = "Mrs X. “Severe  Sjögren syndrome”, creatinine 1.8 mg/dL (µ)."
+    for quote in ("severe sjogren syndrome", "CREATININE 1.8 mg/dL"):
+        start, end = locate(quote, source)
+        assert is_grounded(source[start:end], quote)
+    assert source[slice(*locate("severe sjogren syndrome", source))] == "Severe  Sjögren syndrome"
+
+
+def test_a_quote_spanning_note_and_trial_is_in_neither():
+    note, trial = "Reports no fever", "The study requires fever"
+    a = [{"criterion": "Fever", "verdict": "met", "quote": "fever The study"}]
+    out = ground_assessments(a, f"{note}\n{trial}", patient_text=note, trial_text=trial)
+    assert out[0]["verdict"] == "unverifiable"
+
+
+def test_evidence_span_names_its_source():
+    note, trial = "A 58-year-old woman, ECOG 1.", "Age over 18 years. ECOG 0 to 1."
+    rows = [
+        {"criterion": "Age", "verdict": "met", "quote": "58-year-old woman"},
+        {"criterion": "ECOG", "verdict": "met", "quote": "ECOG 0 to 1"},
+        {"criterion": "HIV", "verdict": "not_met", "quote": "", "kind": "exclusion"},
+        {"criterion": "Stage", "verdict": "met", "quote": "stage IV disease"},
+    ]
+    out = ground_assessments(rows, f"{note}\n{trial}", patient_text=note, trial_text=trial)
+    text = {"note": note, "trial": trial}
+    cited = [
+        (r["evidence"]["source"], text[r["evidence"]["source"]][r["evidence"]["start"]:r["evidence"]["end"]])
+        for r in out[:2]
+    ]
+    assert cited == [("note", "58-year-old woman"), ("trial", "ECOG 0 to 1")]
+    assert "evidence" not in out[2] and "evidence" not in out[3]
+
+
+def test_evidence_prefers_the_note_when_both_sources_contain_the_quote():
+    note, trial = "Has stage IV NSCLC.", "Must have stage IV NSCLC."
+    rows = [{"criterion": "Stage IV NSCLC", "verdict": "met", "quote": "stage IV NSCLC"}]
+    out = ground_assessments(rows, f"{note}\n{trial}", patient_text=note, trial_text=trial)
+    assert out[0]["evidence"]["source"] == "note"
+    assert out[0]["grounded_in"] == "trial"  # what note_only_grounded counts

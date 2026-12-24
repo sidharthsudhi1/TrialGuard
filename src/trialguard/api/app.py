@@ -9,6 +9,7 @@ import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from typing import ClassVar
 
 # Interactive serving: drop the eval-default 7s analyst delay. setdefault so an
 # operator can still pace deliberately.
@@ -18,6 +19,8 @@ os.environ.setdefault("TG_PROMPT_VERSION", "v4")
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from trialguard.api.jobs import make_job_store
 from trialguard.api.rate_limit import RateLimiter
@@ -65,6 +68,39 @@ async def lifespan(app: FastAPI):
     close_pool()
 
 
+class ResponseHeaders:
+    """Default security headers.
+
+    Plain ASGI rather than @app.middleware("http"): that one relays streaming
+    bodies through its own task, and the assess stream's per-IP count is released
+    by its generator noticing the disconnect directly.
+    """
+
+    DEFAULTS: ClassVar[dict[str, str]] = {
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+        # Job results quote the patient note; no shared cache may keep them.
+        "Cache-Control": "no-store",
+    }
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in self.DEFAULTS.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="TrialGuard API",
@@ -85,6 +121,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "OPTIONS"],
         allow_headers=["*"],
     )
+    app.add_middleware(ResponseHeaders)
     # Staging only: name the machine that answered, so a load test can show the
     # proxy spread requests instead of assuming it.
     machine = os.environ.get("FLY_MACHINE_ID", "")
