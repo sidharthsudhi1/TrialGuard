@@ -383,3 +383,17 @@ def test_a_bare_array_response_is_parsed_not_crashed():
     assert [a["criterion"] for a in out] == ["A"]
     assert _parse('{"assessments": null}') == []
     assert _parse("42") == []
+
+
+def test_an_unexpected_failure_does_not_stream_its_message(client):
+    """Driver and provider errors name hosts; the client gets the type only."""
+
+    def boom(*_a, **_k):
+        raise RuntimeError('could not connect to host "ep-secret.neon.tech"')
+
+    _, events = _assess(client, assess_impl=boom)
+
+    trial = next(payload for _, payload in events if payload.get("type") == "trial")
+    assert "RuntimeError" in trial["error"]
+    assert trial["trial_verdict"] == "cannot_determine"
+    assert "neon" not in json.dumps(events)

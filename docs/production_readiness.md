@@ -316,6 +316,18 @@ comparing ASTs against the pre-refactor file. 494 tests green including the 20
 SSE and 15 failure-injection cases, the 7 endpoints unchanged in the OpenAPI
 spec, mypy and the regression gate clean.
 
+### 2.10 The note outlived its job  `[found and FIXED 2026-12-24]`
+
+A job row keeps the patient note because the worker needs it. Retention deleted
+expired rows only when another job was created, so on a quiet demo the last note
+stayed in Postgres indefinitely. Every terminal status now clears the note, reads
+apply the one-hour window themselves, and the hourly refresh purges expired rows,
+whose events quote the note.
+
+Two smaller fixes shipped with it. Unexpected errors reach the client as an
+exception type, not a message that can name a database host. An idle assess
+stream backs off from 0.15 s to 1 s between polls.
+
 ### 2.8 Single region, single instance  `[open, accepted]`
 
 API in `syd` beside Neon in `ap-southeast-2`. No redundancy. Correct for a

@@ -1428,3 +1428,25 @@ def test_a_client_at_the_stream_cap_is_refused(client, monkeypatch):
         assert stream.status_code == 200
         "".join(stream.iter_text())
     assert open_streams["testclient"] == 1
+
+
+def test_every_response_carries_the_default_headers(client):
+    r = client.get("/api/limits")
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["referrer-policy"] == "no-referrer"
+    assert r.headers["cache-control"] == "no-store"
+
+
+def test_the_stream_keeps_its_own_cache_header(client):
+    job_id, _ = _run_two_trial_job(client)
+    with client.stream("GET", f"/api/assess/{job_id}") as stream:
+        assert stream.headers["cache-control"] == "no-cache"
+        assert stream.headers["x-content-type-options"] == "nosniff"
+
+
+def test_notice_matches_what_tracing_keeps():
+    from trialguard.api.schemas import synthetic_notice
+
+    assert "left out of our traces" in synthetic_notice(True)
+    assert "logged to Langfuse" not in synthetic_notice(True)
+    assert "logged to Langfuse" in synthetic_notice(False)

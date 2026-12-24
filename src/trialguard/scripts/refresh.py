@@ -244,6 +244,18 @@ def run(
         raise
 
 
+def _purge_jobs() -> None:
+    """Job rows quote patient notes; this schedule applies retention on idle days."""
+    from trialguard.api.jobs import PostgresJobStore
+    from trialguard.config import settings
+
+    try:
+        n = PostgresJobStore(ttl_seconds=settings.api_job_ttl_seconds).purge_expired()
+        log.info("phase=purge expired_jobs=%d", n)
+    except Exception:
+        log.exception("could not purge expired assess jobs")
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     ap = argparse.ArgumentParser(description="Refresh the ctgov_live corpus.")
@@ -255,6 +267,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bootstrap", action="store_true",
                     help="skip the churn gates and commit in chunks (first load)")
     args = ap.parse_args(argv)
+
+    if not args.dry_run:
+        _purge_jobs()
 
     if os.environ.get("TG_REFRESH_V2", "1") == "0":
         from trialguard.scripts.refresh_v1 import refresh_v1

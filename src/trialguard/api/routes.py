@@ -33,6 +33,11 @@ router = APIRouter(prefix="/api")
 logger = logging.getLogger(__name__)
 
 _KEEPALIVE_SECONDS = 15.0
+# An assess stream polls fast while events are landing and backs off while the
+# analyst is thinking. Each poll is three statements against Neon, and a trial is
+# ~29 s of mostly nothing.
+_POLL_MIN_SECONDS = 0.15
+_POLL_MAX_SECONDS = 1.0
 
 
 def _client_ip(request: Request) -> str:
@@ -583,6 +588,7 @@ async def assess_stream(job_id: str, request: Request) -> StreamingResponse:
         # dict slice in memory and a table scan against Neon.
         cursor = resume_from
         idle = 0.0
+        delay = _POLL_MIN_SECONDS
         while True:
             # Every open stream polls this often, so a blocking read here would
             # hold the event loop for the whole process (see assess_start).
@@ -612,12 +618,14 @@ async def assess_stream(job_id: str, request: Request) -> StreamingResponse:
             # intermediary is entitled to read as a dead connection and close.
             if pending:
                 idle = 0.0
+                delay = _POLL_MIN_SECONDS
             else:
-                idle += 0.15
+                idle += delay
+                delay = min(_POLL_MAX_SECONDS, delay * 1.5)
                 if idle >= _KEEPALIVE_SECONDS:
                     idle = 0.0
                     yield ": keepalive\n\n"
-            await asyncio.sleep(0.15)
+            await asyncio.sleep(delay)
 
     return StreamingResponse(
         counted(),

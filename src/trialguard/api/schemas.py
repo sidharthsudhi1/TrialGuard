@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from trialguard.config import settings
+
 
 class SearchRequest(BaseModel):
     note: str = Field(..., min_length=1)
@@ -43,12 +45,21 @@ class AssessCreated(BaseModel):
 
 
 # Says what the system actually does, not what it wishes it did. The synthetic
-# rule is procedural — nothing stops a real note being typed — and the served
-# path traces full prompts to Langfuse, so submitted text leaves this
-# infrastructure. Claiming otherwise would be the one dishonest string in a
-# project about faithfulness.
-SYNTHETIC_NOTICE = (
-    "TrialGuard accepts synthetic patient notes only. Do not submit real PHI. "
-    "Submitted notes and model prompts are logged to Langfuse for debugging. "
-    "This is a research demo, not a clinical decision tool."
-)
+# rule is procedural: the PHI gate refuses what it can detect, and nothing stops
+# a real note it cannot. Claiming otherwise would be the one dishonest string in
+# a project about faithfulness.
+def synthetic_notice(structure_only: bool) -> str:
+    """The notice for this deployment; what tracing keeps is a deployment setting."""
+    logged = (
+        "Your note is sent to the model provider, kept only while the job runs, and "
+        "left out of our traces; results quote it and are deleted within a few hours."
+        if structure_only
+        else "Submitted notes and model prompts are logged to Langfuse for debugging."
+    )
+    return (
+        "TrialGuard accepts synthetic patient notes only. Do not submit real PHI. "
+        f"{logged} This is a research demo, not a clinical decision tool."
+    )
+
+
+SYNTHETIC_NOTICE = synthetic_notice(settings.trace_structure_only)
