@@ -122,7 +122,7 @@ jobs:
           tar -xzf gitleaks.tgz gitleaks
           ./gitleaks git . --redact --no-banner
 
-  web-audit:
+  web:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -139,3 +139,13 @@ jobs:
       # which breaks npm ci on Linux. Install here so that fails on the PR.
       - name: Lockfile installs on Linux
         run: npm ci --ignore-scripts
+
+      # Nothing built the frontend before Vercel did, so a type error reached main.
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build

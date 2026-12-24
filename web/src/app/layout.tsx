@@ -24,8 +24,8 @@ export default function RootLayout({
                 TrialGuard
               </Link>
               <p className="tagline">
-                Self-verifying eligibility. Every verdict is cited from the trial
-                text, or flagged unverifiable — never forced.
+                Self-verifying eligibility. Every verdict is checked against the
+                patient note and trial text, or marked unverifiable.
               </p>
             </div>
             <div className="header-meta">

@@ -1,10 +1,5 @@
-import type { CriterionVerdict, TrialVerdict } from "../lib/types";
-
-const TRIAL: Record<TrialVerdict, string> = {
-  eligible: "Eligible",
-  excluded: "Excluded",
-  cannot_determine: "Cannot determine",
-};
+import { effect, tierOf } from "../lib/review";
+import type { Assessment, CriterionVerdict, TrialEvent } from "../lib/types";
 
 const CRIT: Record<CriterionVerdict, string> = {
   met: "met",
@@ -13,10 +8,21 @@ const CRIT: Record<CriterionVerdict, string> = {
   unverifiable: "unverifiable",
 };
 
-export function TrialVerdictBadge({ verdict }: { verdict: TrialVerdict }) {
-  return <span className={`badge badge-${verdict}`}>{TRIAL[verdict]}</span>;
+export function TrialTierBadge({ ev }: { ev: TrialEvent }) {
+  const tier = tierOf(ev);
+  if (ev.error) return <span className="badge badge-cannot_determine">Not assessed</span>;
+  const n = ev.n_unknown ?? 0;
+  const label = {
+    eligible: "Eligible",
+    excluded: "Excluded",
+    needs_review: n ? `Needs review: ${n} unresolved` : "Needs review",
+  }[tier];
+  const tone = tier === "needs_review" ? "cannot_determine" : tier;
+  return <span className={`badge badge-${tone}`}>{label}</span>;
 }
 
-export function CriterionVerdictBadge({ verdict }: { verdict: CriterionVerdict }) {
-  return <span className={`badge badge-crit badge-${verdict}`}>{CRIT[verdict]}</span>;
+/** Coloured by what the verdict does to eligibility, not by the word. */
+export function CriterionVerdictBadge({ a }: { a: Pick<Assessment, "verdict" | "kind"> }) {
+  const tone = a.verdict === "unverifiable" ? "unverifiable" : effect(a);
+  return <span className={`badge badge-crit badge-${tone}`}>{CRIT[a.verdict]}</span>;
 }
