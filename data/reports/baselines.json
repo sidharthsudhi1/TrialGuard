@@ -17,6 +17,20 @@
       "desc": "genuine grounded quotes wrongly rejected; must be 0"
     },
     {
+      "metric": "mutation_catch_rate",
+      "source": "verifier_mutations",
+      "op": ">=",
+      "threshold": 1.0,
+      "desc": "meaning-changing edits (cut numbers, changed digits, swapped units and sides, dropped negations) rejected / tested, over spans of the 224 cohort notes; AD-45"
+    },
+    {
+      "metric": "span_false_rejection_rate",
+      "source": "verifier_mutations",
+      "op": "<=",
+      "threshold": 0.0,
+      "desc": "genuine note spans, and case, spacing and hyphen variants of them, wrongly rejected; AD-45"
+    },
+    {
       "metric": "verified.unsupported_verdict_rate",
       "source": "report",
       "op": "<=",
